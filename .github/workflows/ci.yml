@@ -11,13 +11,13 @@ permissions:
 
 jobs:
   hygiene:
-    uses: UniOHOS/.github/.github/workflows/reusable-hygiene-gate.yml@main
+    uses: PaeoniaOS/.github/.github/workflows/reusable-hygiene-gate.yml@main
 
   syntax:
     name: Script & Config Syntax Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Verify Python & Shell Script Syntax
         run: |
           python3 -c '
