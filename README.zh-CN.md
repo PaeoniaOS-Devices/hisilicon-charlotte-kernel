@@ -12,7 +12,7 @@
 
 ## 仓库职责与协议隔离
 
-本仓库严格采用 **`GPL-2.0-only`** 开源协议，与用户态 `Apache-2.0` 仓库 [`PaeoniaOS-Devices/hisilicon-kirin9000c-bsp`](https://github.com/PaeoniaOS-Devices/hisilicon-kirin9000c-bsp) 物理隔离。
+本仓库严格采用 **`GPL-2.0-only`** 开源协议，与用户态 `Apache-2.0` 仓库 [`PaeoniaOS-Devices/hisilicon-kirin9000c-bsp`](https://github.com/PaeoniaOS-Devices/hisilicon-kirin9000c-bsp) 分仓隔离。
 
 本仓仅存放面向 OpenHarmony / HarmonyOS 适配的内核补丁（`.patch`）、纯文本设备树或 ACPI 源码覆盖层（`.dts`/`.dtsi`/`.asl`）、配置片段以及开源树外内核模块 C 源码，并在文档中注明上游内核仓库地址与基线提交。
 
