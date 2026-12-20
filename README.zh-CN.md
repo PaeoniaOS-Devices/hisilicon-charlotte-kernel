@@ -1,8 +1,8 @@
 [English](README.md) | **简体中文**
 
-# PaeoniaOS-Devices / hisilicon-kirin9000c-kernel
+# PaeoniaOS-Devices / hisilicon-charlotte-kernel
 
-**海思 `Kirin 9000C` 芯片平台 OpenHarmony / HarmonyOS 纯源码内核补丁栈、设备树/ACPI 与树外模块仓**
+**海思 Charlotte（`Kirin 9000S / 9000C / T90`）芯片家族 OpenHarmony / HarmonyOS 纯源码内核补丁栈、设备树/ACPI 与树外模块仓**
 
 > **开发阶段与合规说明**：PaeoniaOS（并非独立操作系统或发行版，而是面向非原生硬件的 HarmonyOS 与 OpenHarmony 移植项目）处于早期迭代阶段，接口与目录结构仍可能调整。公开仓库仅存放开源代码、构建配方与文档，不托管任何闭源固件或商业预编译镜像；完整合规与非官方关联说明见 [`LEGAL.zh-CN.md`](https://github.com/PaeoniaOS/.github/blob/main/LEGAL.zh-CN.md)。
 
@@ -12,7 +12,7 @@
 
 ## 仓库职责与协议隔离
 
-本仓库严格采用 **`GPL-2.0-only`** 开源协议，与用户态 `Apache-2.0` 仓库 [`PaeoniaOS-Devices/hisilicon-kirin9000c-bsp`](https://github.com/PaeoniaOS-Devices/hisilicon-kirin9000c-bsp) 分仓隔离。
+本仓库严格采用 **`GPL-2.0-only`** 开源协议，与用户态 `Apache-2.0` 仓库 [`PaeoniaOS-Devices/hisilicon-charlotte-bsp`](https://github.com/PaeoniaOS-Devices/hisilicon-charlotte-bsp) 分仓隔离。
 
 本仓仅存放面向 OpenHarmony / HarmonyOS 适配的内核补丁（`.patch`）、纯文本设备树或 ACPI 源码覆盖层（`.dts`/`.dtsi`/`.asl`）、配置片段以及开源树外内核模块 C 源码，并在文档中注明上游内核仓库地址与基线提交。
 
@@ -26,7 +26,7 @@
 
 ## 关联仓库
 
-- **配套用户态 BSP 仓（`Apache-2.0`）**：[`PaeoniaOS-Devices/hisilicon-kirin9000c-bsp`](https://github.com/PaeoniaOS-Devices/hisilicon-kirin9000c-bsp)
+- **配套用户态 BSP 仓（`Apache-2.0`）**：[`PaeoniaOS-Devices/hisilicon-charlotte-bsp`](https://github.com/PaeoniaOS-Devices/hisilicon-charlotte-bsp)
 - **内核 ABI/KMI 检查工具箱**：[`PaeoniaOS/gki-sdk`](https://github.com/PaeoniaOS/gki-sdk)
 - **移植指南**：[`DEVICE-GUIDELINES.zh-CN.md`](https://github.com/PaeoniaOS/.github/blob/main/DEVICE-GUIDELINES.zh-CN.md)
 
