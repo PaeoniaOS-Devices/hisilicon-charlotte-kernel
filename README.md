@@ -1,8 +1,8 @@
 **English** | [简体中文](README.zh-CN.md)
 
-# PaeoniaOS-Devices / hisilicon-kirin9000c-kernel
+# PaeoniaOS-Devices / hisilicon-charlotte-kernel
 
-**OpenHarmony / HarmonyOS Pure-Source Kernel Patch Stack, DeviceTree/ACPI Overlays & Out-of-Tree Modules for HiSilicon `Kirin 9000C`**
+**OpenHarmony / HarmonyOS Pure-Source Kernel Patch Stack, DeviceTree/ACPI Overlays & Out-of-Tree Modules for HiSilicon Charlotte (`Kirin 9000S / 9000C / T90`)**
 
 > **Early Development & Compliance**: PaeoniaOS (an open-source project porting HarmonyOS & OpenHarmony to non-native hardware, not a standalone operating system) is under active development and interfaces may change. Public repositories contain source code, recipes, and documentation only (no proprietary firmware or prebuilt commercial images); see [`LEGAL.md`](https://github.com/PaeoniaOS/.github/blob/main/LEGAL.md) for full compliance and non-affiliation terms.
 
@@ -12,7 +12,7 @@
 
 ## Scope & License Separation
 
-This repository is strictly licensed under **`GPL-2.0-only`** and separated from userspace `Apache-2.0` components in [`PaeoniaOS-Devices/hisilicon-kirin9000c-bsp`](https://github.com/PaeoniaOS-Devices/hisilicon-kirin9000c-bsp).
+This repository is strictly licensed under **`GPL-2.0-only`** and separated from userspace `Apache-2.0` components in [`PaeoniaOS-Devices/hisilicon-charlotte-bsp`](https://github.com/PaeoniaOS-Devices/hisilicon-charlotte-bsp).
 
 Store only OpenHarmony / HarmonyOS kernel patches, pure-text DeviceTree or ACPI sources/overlays (`.dts`/`.dtsi`/`.asl`), defconfig fragments, and open-source out-of-tree kernel module C sources here, referencing upstream Linux kernel trees by repository URL and commit/tag.
 
@@ -26,7 +26,7 @@ Store only OpenHarmony / HarmonyOS kernel patches, pure-text DeviceTree or ACPI 
 
 ## Related Repositories
 
-- **Userspace BSP (`Apache-2.0`)**: [`PaeoniaOS-Devices/hisilicon-kirin9000c-bsp`](https://github.com/PaeoniaOS-Devices/hisilicon-kirin9000c-bsp)
+- **Userspace BSP (`Apache-2.0`)**: [`PaeoniaOS-Devices/hisilicon-charlotte-bsp`](https://github.com/PaeoniaOS-Devices/hisilicon-charlotte-bsp)
 - **Kernel ABI/KMI Verification SDK**: [`PaeoniaOS/gki-sdk`](https://github.com/PaeoniaOS/gki-sdk)
 - **Porting Guidelines**: [`DEVICE-GUIDELINES.md`](https://github.com/PaeoniaOS/.github/blob/main/DEVICE-GUIDELINES.md)
 
