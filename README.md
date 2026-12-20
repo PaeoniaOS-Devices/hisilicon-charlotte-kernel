@@ -4,7 +4,7 @@
 
 **OpenHarmony / HarmonyOS Pure-Source Kernel Patch Stack, DeviceTree/ACPI Overlays & Out-of-Tree Modules for HiSilicon `Kirin 9000C`**
 
-> **Early Development & Compliance**: PaeoniaOS (*Porting HarmonyOS & OpenHarmony to non-native hardware*) is under active development and interfaces may change. Public repositories contain source code, recipes, and documentation only (no proprietary firmware or prebuilt commercial images); see [`LEGAL.md`](https://github.com/PaeoniaOS/.github/blob/main/LEGAL.md) for full compliance and non-affiliation terms.
+> **Early Development & Compliance**: PaeoniaOS (an open-source project porting HarmonyOS & OpenHarmony to non-native hardware, not a standalone operating system) is under active development and interfaces may change. Public repositories contain source code, recipes, and documentation only (no proprietary firmware or prebuilt commercial images); see [`LEGAL.md`](https://github.com/PaeoniaOS/.github/blob/main/LEGAL.md) for full compliance and non-affiliation terms.
 
 > **Repository Status**: The initial repository layout is online; Stage 1 kernel patches and DeviceTree/ACPI sources for Huawei Qingyun L420x are currently being organized and uploaded.
 
@@ -34,4 +34,4 @@ Store only OpenHarmony / HarmonyOS kernel patches, pure-text DeviceTree or ACPI 
 
 - Licensed under the [GNU General Public License v2.0 only](LICENSE) (`GPL-2.0-only`). Never commit prebuilt kernel images (`Image`), compiled modules (`.ko`), or compiled DeviceTree/ACPI binaries (`.dtb`/`.dtbo`/`.aml`).
 - **Compliance & Contributing**: Source and configuration only (zero proprietary binaries); commits require DCO 1.1 sign-off (`git commit -s`). See [`LEGAL.md`](https://github.com/PaeoniaOS/.github/blob/main/LEGAL.md) and [`CONTRIBUTING.md`](https://github.com/PaeoniaOS/.github/blob/main/CONTRIBUTING.md).
-- **Non-Affiliation**: PaeoniaOS is an independent open-source community and is not affiliated with any silicon or device vendor; brand names are used solely for hardware compatibility identification.
+- **Non-Affiliation**: PaeoniaOS is an independent open-source porting project, not a standalone operating system or distribution, and is not affiliated with any silicon or device vendor; brand names are used solely for hardware compatibility identification.
