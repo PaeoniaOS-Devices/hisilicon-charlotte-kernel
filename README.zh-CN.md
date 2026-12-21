@@ -4,7 +4,7 @@
 
 **海思 Charlotte（`Kirin 9000S / 9000C / T90`）芯片家族 OpenHarmony / HarmonyOS 纯源码内核补丁栈、设备树/ACPI 与树外模块仓**
 
-> **开发阶段与合规说明**：PaeoniaOS（并非独立操作系统或发行版，而是面向非原生硬件的 HarmonyOS 与 OpenHarmony 移植项目）处于早期迭代阶段，接口与目录结构仍可能调整。公开仓库仅存放开源代码、构建配方与文档，不托管任何闭源固件或商业预编译镜像；完整合规与非官方关联说明见 [`LEGAL.zh-CN.md`](https://github.com/PaeoniaOS/.github/blob/main/LEGAL.zh-CN.md)。
+> **开发阶段与合规说明**：**把鸿蒙带到更多设备。** PaeoniaOS（并非独立操作系统或发行版，而是面向非原生硬件的 HarmonyOS 与 OpenHarmony 移植项目）处于早期迭代阶段，接口与目录结构仍可能调整。公开仓库仅存放开源代码、构建配方与文档，不托管任何闭源固件或商业预编译镜像；完整合规与非官方关联说明见 [`LEGAL.zh-CN.md`](https://github.com/PaeoniaOS/.github/blob/main/LEGAL.zh-CN.md)。
 
 > **仓库状态**：当前已完成初始目录骨架搭建，华为擎云 L420x 的 Stage 1 内核补丁与设备树/ACPI 源码正在整理并陆续上传。
 
