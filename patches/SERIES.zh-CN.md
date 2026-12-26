@@ -6,7 +6,7 @@
 
 - 仓库：<https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git>
 - 标签：`v5.10.97`
-- 提交：`64b9f9888a14554f55344ec25d1e02e5155f2c4c`
+- 提交：`c8ed22bd97d47b7803173c4e2bd3cfd52693cf7f`（annotated tag 对象：`64b9f9888a14554f55344ec25d1e02e5155f2c4c`）
 
 ## Vendor 基线
 

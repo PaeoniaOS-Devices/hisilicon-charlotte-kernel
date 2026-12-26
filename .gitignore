@@ -25,7 +25,9 @@ __pycache__/
 *.mod
 *.mod.c
 *.order
+modules.order
 *.cmd
+.*.cmd
 *.symvers
 Module.symvers
 .tmp_versions/

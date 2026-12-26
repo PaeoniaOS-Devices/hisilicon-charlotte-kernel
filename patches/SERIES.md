@@ -6,7 +6,7 @@
 
 - Repository: <https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git>
 - Tag: `v5.10.97`
-- Commit: `64b9f9888a14554f55344ec25d1e02e5155f2c4c`
+- Commit: `c8ed22bd97d47b7803173c4e2bd3cfd52693cf7f` (annotated tag object: `64b9f9888a14554f55344ec25d1e02e5155f2c4c`)
 
 ## Vendor baseline
 

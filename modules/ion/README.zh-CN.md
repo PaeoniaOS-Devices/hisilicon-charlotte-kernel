@@ -7,8 +7,15 @@
 
 L420x 当前的 UOS `5.10.97-arm64-desktop-full` 内核就是这样的基线。模块基于
 已导出的 `dma_buf_*` API 实现 `ALLOC`、`FREE`、`MAP`、`SHARE`、`IMPORT`、
-`SYNC` 与 `CUSTOM(HEAP_QUERY)`；`system`、`system-uncached` 与 `dma` 三个堆
-使用独立页和 `sg_table` 支撑。
+`SYNC` 与 `CUSTOM(HEAP_QUERY)`。句柄按打开的 `/dev/ion` 文件实例隔离，每个
+`dma_buf_attachment` 持有独立 `sg_table`，`ION_IOC_SYNC` 委托给
+`dma_buf_{begin,end}_cpu_access()`，并通过 `compat_ioctl` 转换 32 位
+`ION_IOC_CUSTOM` 参数。`system`、`system-uncached` 与 `dma` 三个堆使用独立
+order-0 页支撑（`system-uncached` 以 `pgprot_writecombine()` 映射，已附加的
+非一致性设备通过标准 DMA 映射 API 同步，不依赖未导出的架构私有清缓存符号）。
+
+源码通过 `LINUX_VERSION_CODE` 兼容宏兼顾目标 UOS `5.10.97` 与 Linux 6.x 头文件
+（含 Linux 5.16 / 6.13 的 `MODULE_IMPORT_NS` 差异）。
 
 ## 状态
 
