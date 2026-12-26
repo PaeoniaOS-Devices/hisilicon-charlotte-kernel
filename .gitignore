@@ -1,4 +1,4 @@
-# Build artifacts & compiled binaries (strictly forbidden in UniOHOS repos)
+# Build artifacts & compiled binaries (strictly forbidden in PaeoniaOS repos)
 build/
 out/
 dist/
