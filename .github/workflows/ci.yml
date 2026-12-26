@@ -18,17 +18,218 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Verify Python & Shell Script Syntax
+
+      - name: Ensure PyYAML Available
         run: |
-          python3 -c '
-          import os, py_compile, subprocess
+          if ! python3 -c "import yaml" 2>/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends python3-yaml
+          fi
+
+      - name: Verify Python, Shell & GitHub YAML Syntax
+        run: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+          import sys
+          import yaml
+
+          py_count = 0
+          sh_count = 0
           for dp, dn, fn in os.walk("."):
               dn[:] = [d for d in dn if d != ".git"]
-              for f in fn:
+              for f in sorted(fn):
                   p = os.path.join(dp, f)
                   if f.endswith(".py"):
-                      py_compile.compile(p, doraise=True)
+                      with open(p, "rb") as fh:
+                          compile(fh.read(), p, "exec")
+                      py_count += 1
                   elif f.endswith(".sh"):
                       subprocess.check_call(["bash", "-n", p])
-          print("SYNTAX_CHECK_PASS")
-          '
+                      sh_count += 1
+
+          yaml_count = 0
+          if os.path.isdir(".github"):
+              for dp, dn, fn in os.walk(".github"):
+                  for f in sorted(fn):
+                      if f.endswith((".yml", ".yaml")):
+                          p = os.path.join(dp, f)
+                          with open(p, "r", encoding="utf-8") as fh:
+                              data = yaml.safe_load(fh)
+                          if not isinstance(data, dict) or not data:
+                              print(f"FAIL: empty or non-mapping YAML: {p}", file=sys.stderr)
+                              sys.exit(1)
+                          yaml_count += 1
+
+          if yaml_count < 1:
+              print("FAIL: no YAML files found under .github/", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"SYNTAX_CHECK_PASS (py={py_count}, sh={sh_count}, github_yaml={yaml_count})")
+          PY
+
+      - name: Validate Defconfig Fragments
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+
+          SET_RE = re.compile(
+              r'^CONFIG_([A-Za-z0-9_]+)=(?:y|m|n|-?[0-9]+|0x[0-9A-Fa-f]+|"(?:[^"\\]|\\.)*")$'
+          )
+          UNSET_RE = re.compile(r'^# CONFIG_([A-Za-z0-9_]+) is not set$')
+
+          candidate_dirs = ("patches/defconfig", "configs")
+          checked_files = 0
+          checked_symbols = 0
+          errs = []
+
+          for base in candidate_dirs:
+              if not os.path.isdir(base):
+                  continue
+              for dp, dn, fn in os.walk(base):
+                  for f in sorted(fn):
+                      if f.startswith("README") or f.endswith(".md"):
+                          continue
+                      p = os.path.join(dp, f)
+                      checked_files += 1
+                      seen = {}
+                      with open(p, "r", encoding="utf-8") as fh:
+                          for lineno, raw in enumerate(fh, 1):
+                              line = raw.rstrip("\r\n")
+                              if not line.strip():
+                                  continue
+                              mu = UNSET_RE.match(line)
+                              if mu:
+                                  sym, val = mu.group(1), "not set"
+                              elif line.lstrip().startswith("#"):
+                                  continue
+                              else:
+                                  ms = SET_RE.match(line)
+                                  if not ms:
+                                      errs.append(f"{p}:{lineno}: invalid Kconfig line: {line}")
+                                      continue
+                                  sym = ms.group(1)
+                                  val = line.split("=", 1)[1]
+                              checked_symbols += 1
+                              if sym in seen:
+                                  prev_ln, prev_val = seen[sym]
+                                  kind = "conflicting" if prev_val != val else "duplicate"
+                                  errs.append(
+                                      f"{p}:{lineno}: {kind} CONFIG_{sym} "
+                                      f"(prev line {prev_ln}: {prev_val!r}, curr: {val!r})"
+                                  )
+                              else:
+                                  seen[sym] = (lineno, val)
+
+          if checked_files < 1:
+              errs.append("no defconfig fragment files found under patches/defconfig/ or configs/")
+          elif checked_symbols < 1:
+              errs.append("no Kconfig symbols found in defconfig fragment files")
+
+          if errs:
+              for e in errs:
+                  print(f"FAIL: {e}", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"DEFCONFIG_CHECK_PASS (files={checked_files}, symbols={checked_symbols})")
+          PY
+
+      - name: Validate ION Module Structure & License
+        run: |
+          python3 - <<'PY'
+          import os
+          import sys
+
+          required = ("modules/ion/ion_compat.c", "modules/ion/Kbuild", "modules/ion/Makefile")
+          errs = []
+          for p in required:
+              if not os.path.isfile(p) or os.path.getsize(p) == 0:
+                  errs.append(f"missing_or_empty:{p}")
+
+          if os.path.isfile("modules/ion/ion_compat.c"):
+              with open("modules/ion/ion_compat.c", "r", encoding="utf-8") as fh:
+                  text = fh.read()
+              head = "\n".join(text.splitlines()[:5])
+              if "SPDX-License-Identifier: GPL-2.0-only" not in head:
+                  errs.append("missing_spdx_gpl2_only:modules/ion/ion_compat.c")
+              if 'MODULE_LICENSE("GPL v2");' not in text:
+                  errs.append("missing_module_license_gpl_v2:modules/ion/ion_compat.c")
+
+          if os.path.isfile("modules/ion/Kbuild"):
+              with open("modules/ion/Kbuild", "r", encoding="utf-8") as fh:
+                  kbuild = fh.read()
+              if "ion_compat.o" not in kbuild:
+                  errs.append("missing_obj_m_ion_compat:modules/ion/Kbuild")
+
+          if errs:
+              for e in errs:
+                  print(f"FAIL: {e}", file=sys.stderr)
+              sys.exit(1)
+
+          print("ION_STRUCTURE_CHECK_PASS")
+          PY
+
+      - name: Ensure Kernel Headers Available
+        run: |
+          set -euo pipefail
+          find_kdir() {
+            local d
+            for d in "/lib/modules/$(uname -r)/build" /lib/modules/*/build /usr/src/linux-headers-*; do
+              if [ -d "$d" ] && [ -f "$d/Makefile" ] && [ -f "$d/Module.symvers" ]; then
+                readlink -f "$d"
+                return 0
+              fi
+            done
+            return 1
+          }
+
+          KDIR="$(find_kdir || true)"
+          if [ -z "$KDIR" ]; then
+            KREL="$(uname -r)"
+            echo "No prepared kernel headers found for $KREL; attempting apt install..."
+            sudo apt-get update
+            if ! sudo apt-get install -y --no-install-recommends "linux-headers-${KREL}"; then
+              if [[ "$KREL" == *-azure ]]; then
+                sudo apt-get install -y --no-install-recommends linux-headers-azure \
+                  || sudo apt-get install -y --no-install-recommends linux-headers-generic
+              else
+                sudo apt-get install -y --no-install-recommends linux-headers-generic
+              fi
+            fi
+            KDIR="$(find_kdir || true)"
+          fi
+
+          if [ -z "$KDIR" ]; then
+            echo "::error::No prepared kernel headers with Makefile and Module.symvers found." >&2
+            ls -la /lib/modules /usr/src 2>&1 || true
+            exit 1
+          fi
+
+          echo "Selected KDIR=$KDIR"
+          if [ -n "${GITHUB_ENV:-}" ]; then
+            echo "KDIR=$KDIR" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build & Clean ion_compat.ko (-Werror)
+        run: |
+          set -euo pipefail
+          if [ -z "${KDIR:-}" ] || [ ! -f "$KDIR/Makefile" ] || [ ! -f "$KDIR/Module.symvers" ]; then
+            echo "::error::Invalid or unprepared KDIR: '${KDIR:-}'" >&2
+            exit 1
+          fi
+          make -C "$KDIR" M="$PWD/modules/ion" KCFLAGS="-Werror" modules
+          test -s modules/ion/ion_compat.ko
+          ko_file_out="$(file modules/ion/ion_compat.ko)"
+          printf '%s\n' "$ko_file_out"
+          grep -q "ELF" <<< "$ko_file_out"
+          MODINFO_BIN="$(command -v modinfo || echo /sbin/modinfo)"
+          modinfo_out="$("$MODINFO_BIN" modules/ion/ion_compat.ko)"
+          printf '%s\n' "$modinfo_out"
+          grep -Eq "^license:[[:space:]]+GPL v2[[:space:]]*$" <<< "$modinfo_out"
+          make -C "$KDIR" M="$PWD/modules/ion" clean
+          test ! -e modules/ion/ion_compat.ko
+          test -z "$(git status --porcelain)"
+          test -z "$(git status --porcelain --ignored -- modules/ion)"
+          echo "KERNEL_MODULE_BUILD_PASS"
