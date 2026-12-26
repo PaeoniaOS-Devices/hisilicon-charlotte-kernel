@@ -28,6 +28,9 @@
 #include <linux/dma-buf.h>
 #include <linux/idr.h>
 #include <linux/uaccess.h>
+#include <linux/atomic.h>
+#include <linux/sched.h>
+#include <linux/sched/signal.h>
 #include <linux/vmalloc.h>
 #include <linux/pfn.h>
 #include <asm/pgtable.h>
@@ -109,7 +112,12 @@ enum ion_heap_type {
 	ION_HEAP_TYPE_CUSTOM		= 5,
 };
 
-#define ION_MAX_ALLOC_SIZE	(256ULL << 20)
+#define ION_MAX_ALLOC_SIZE		(256ULL << 20)
+#define ION_MAX_TOTAL_ALLOC_BYTES	(1ULL << 30)	/* 1 GiB global cap */
+#define ION_MAX_HANDLES_PER_CLIENT	1024U
+
+static atomic64_t g_total_alloc_bytes = ATOMIC64_INIT(0);
+static struct miscdevice ion_misc;
 
 /* ---- heap definitions ---- */
 struct ion_heap_desc {
@@ -154,7 +162,8 @@ struct ion_buffer {
 /* ---- per-fd client and handle ---- */
 struct ion_client {
 	struct idr handles;
-	struct mutex lock;	/* protects handles idr and handle publication */
+	unsigned int handle_count;
+	struct mutex lock;	/* protects handles idr, handle_count, and publication */
 };
 
 struct ion_handle {
@@ -162,11 +171,36 @@ struct ion_handle {
 	struct dma_buf *dmabuf;
 };
 
+static int ion_reserve_bytes(size_t len)
+{
+	s64 cur, next;
+
+	if (len == 0 || len > ION_MAX_TOTAL_ALLOC_BYTES)
+		return -ENOMEM;
+
+	cur = atomic64_read(&g_total_alloc_bytes);
+	for (;;) {
+		if ((u64)cur > ION_MAX_TOTAL_ALLOC_BYTES - len)
+			return -ENOMEM;
+		next = cur + (s64)len;
+		if (atomic64_try_cmpxchg(&g_total_alloc_bytes, &cur, next))
+			return 0;
+	}
+}
+
+static void ion_unreserve_bytes(size_t len)
+{
+	s64 prev;
+
+	prev = atomic64_sub_return((s64)len, &g_total_alloc_bytes);
+	WARN_ON_ONCE(prev < 0);
+}
+
 static int ion_open(struct inode *inode, struct file *file)
 {
 	struct ion_client *client;
 
-	client = kzalloc(sizeof(*client), GFP_KERNEL);
+	client = kzalloc(sizeof(*client), GFP_KERNEL | __GFP_ACCOUNT);
 	if (!client)
 		return -ENOMEM;
 
@@ -188,9 +222,12 @@ static int ion_file_release(struct inode *inode, struct file *file)
 	/* No ioctl can race with .release(), but clean up without wrap risk. */
 	while ((h = idr_get_next(&client->handles, &id)) != NULL) {
 		idr_remove(&client->handles, id);
+		if (client->handle_count > 0)
+			client->handle_count--;
 		dma_buf_put(h->dmabuf);
 		kfree(h);
 	}
+	WARN_ON_ONCE(client->handle_count != 0);
 	idr_destroy(&client->handles);
 	mutex_destroy(&client->lock);
 	kfree(client);
@@ -201,9 +238,12 @@ static int ion_file_release(struct inode *inode, struct file *file)
 /*
  * Write-combine mapping note for ARM64:
  * Pages are allocated via alloc_pages(__GFP_ZERO) through the cacheable linear
- * map. Attached non-coherent devices are synchronized via dma_map_sgtable(),
- * dma_unmap_sgtable(), and dma_sync_sgtable_for_{cpu,device}() without relying
- * on unexported architecture-private cache flush symbols.
+ * map. For uncached heaps, ion_alloc_buffer() cleans the zeroed cache lines to
+ * PoC via dma_map_sgtable()/dma_unmap_sgtable() on ion_misc.this_device before
+ * exposing the buffer. ion_mmap() requires VM_SHARED and writes the WC
+ * protection directly into vma->vm_page_prot so mprotect() cannot silently
+ * revert it to cacheable. Attached non-coherent devices synchronize via
+ * dma_sync_sgtable_for_{cpu,device}() using each attachment's mapped direction.
  */
 static int ion_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma)
 {
@@ -211,9 +251,10 @@ static int ion_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma)
 	unsigned long size = vma->vm_end - vma->vm_start;
 	unsigned long off = vma->vm_pgoff;
 	unsigned long n, i;
-	pgprot_t prot;
 	int ret;
 
+	if (!(vma->vm_flags & VM_SHARED))
+		return -EINVAL;
 	if (!size || (size & ~PAGE_MASK))
 		return -EINVAL;
 	if (off >= buf->n_pages)
@@ -223,14 +264,13 @@ static int ion_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma)
 	if (n > buf->n_pages - off)
 		return -EINVAL;
 
-	prot = vma->vm_page_prot;
 	if (buf->uncached)
-		prot = pgprot_writecombine(prot);
+		vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
 
 	for (i = 0; i < n; i++) {
 		ret = remap_pfn_range(vma, vma->vm_start + (i << PAGE_SHIFT),
 				      page_to_pfn(buf->pages[off + i]),
-				      PAGE_SIZE, prot);
+				      PAGE_SIZE, vma->vm_page_prot);
 		if (ret)
 			return ret;
 	}
@@ -244,18 +284,19 @@ static int ion_dma_buf_attach(struct dma_buf *dmabuf,
 	struct ion_attachment *a;
 	int ret;
 
-	a = kzalloc(sizeof(*a), GFP_KERNEL);
+	a = kzalloc(sizeof(*a), GFP_KERNEL | __GFP_ACCOUNT);
 	if (!a)
 		return -ENOMEM;
 
-	a->sgt = kzalloc(sizeof(*a->sgt), GFP_KERNEL);
+	a->sgt = kzalloc(sizeof(*a->sgt), GFP_KERNEL | __GFP_ACCOUNT);
 	if (!a->sgt) {
 		kfree(a);
 		return -ENOMEM;
 	}
 
 	ret = sg_alloc_table_from_pages(a->sgt, buf->pages, buf->n_pages,
-					0, buf->len, GFP_KERNEL);
+					0, buf->len,
+					GFP_KERNEL | __GFP_ACCOUNT);
 	if (ret) {
 		kfree(a->sgt);
 		kfree(a);
@@ -292,12 +333,12 @@ static void ion_dma_buf_detach(struct dma_buf *dmabuf,
 	dir = a->dir;
 	a->mapped = false;
 	a->dir = DMA_NONE;
-	mutex_unlock(&buf->lock);
-
 	if (was_mapped) {
 		WARN_ON_ONCE(1);
 		dma_unmap_sgtable(a->dev, a->sgt, dir, 0);
 	}
+	mutex_unlock(&buf->lock);
+
 	sg_free_table(a->sgt);
 	kfree(a->sgt);
 	kfree(a);
@@ -315,14 +356,21 @@ static struct sg_table *ion_map_dma_buf(struct dma_buf_attachment *attach,
 		return ERR_PTR(-EINVAL);
 
 	/*
+	 * Hold buf->lock across dma_map_sgtable() so concurrent map, unmap,
+	 * detach, or CPU sync calls cannot race on a->sgt or leak an IOVA.
 	 * dma_map_sgtable() passes orig_nents, stores the merged count in
 	 * sgt->nents, and performs CPU cache synchronization (attrs = 0).
 	 */
-	ret = dma_map_sgtable(attach->dev, a->sgt, dir, 0);
-	if (ret)
-		return ERR_PTR(ret);
-
 	mutex_lock(&buf->lock);
+	if (a->mapped) {
+		mutex_unlock(&buf->lock);
+		return ERR_PTR(-EBUSY);
+	}
+	ret = dma_map_sgtable(attach->dev, a->sgt, dir, 0);
+	if (ret) {
+		mutex_unlock(&buf->lock);
+		return ERR_PTR(ret);
+	}
 	a->mapped = true;
 	a->dir = dir;
 	mutex_unlock(&buf->lock);
@@ -337,16 +385,20 @@ static void ion_unmap_dma_buf(struct dma_buf_attachment *attach,
 	struct ion_buffer *buf = attach->dmabuf->priv;
 	struct ion_attachment *a = attach->priv;
 
-	if (!a || !sgt)
+	if (!a || !sgt || a->sgt != sgt)
 		return;
 
 	mutex_lock(&buf->lock);
+	if (!a->mapped) {
+		mutex_unlock(&buf->lock);
+		return;
+	}
+	/* dma_unmap_sgtable() always uses sgt->orig_nents. */
+	WARN_ON_ONCE(dir != a->dir);
+	dma_unmap_sgtable(attach->dev, sgt, a->dir, 0);
 	a->mapped = false;
 	a->dir = DMA_NONE;
 	mutex_unlock(&buf->lock);
-
-	/* dma_unmap_sgtable() always uses sgt->orig_nents. */
-	dma_unmap_sgtable(attach->dev, sgt, dir, 0);
 }
 
 static void ion_dma_buf_release(struct dma_buf *dmabuf)
@@ -371,6 +423,7 @@ static void ion_dma_buf_release(struct dma_buf *dmabuf)
 	for (i = 0; i < buf->n_pages; i++)
 		__free_pages(buf->pages[i], 0);
 	kvfree(buf->pages);
+	ion_unreserve_bytes(buf->len);
 	mutex_destroy(&buf->lock);
 	kfree(buf);
 }
@@ -387,7 +440,7 @@ static int ion_begin_cpu_access(struct dma_buf *dmabuf,
 	mutex_lock(&buf->lock);
 	list_for_each_entry(a, &buf->attachments, list) {
 		if (a->mapped && a->dev && a->sgt)
-			dma_sync_sgtable_for_cpu(a->dev, a->sgt, dir);
+			dma_sync_sgtable_for_cpu(a->dev, a->sgt, a->dir);
 	}
 	mutex_unlock(&buf->lock);
 	return 0;
@@ -405,7 +458,7 @@ static int ion_end_cpu_access(struct dma_buf *dmabuf,
 	mutex_lock(&buf->lock);
 	list_for_each_entry(a, &buf->attachments, list) {
 		if (a->mapped && a->dev && a->sgt)
-			dma_sync_sgtable_for_device(a->dev, a->sgt, dir);
+			dma_sync_sgtable_for_device(a->dev, a->sgt, a->dir);
 	}
 	mutex_unlock(&buf->lock);
 	return 0;
@@ -428,21 +481,35 @@ static struct dma_buf *ion_alloc_buffer(size_t len, unsigned int heap_mask)
 	struct ion_buffer *buf;
 	struct dma_buf_export_info exp_info = { };
 	struct dma_buf *dmabuf;
-	gfp_t gfp = GFP_KERNEL | __GFP_ZERO | __GFP_NOWARN;
+	gfp_t gfp = GFP_KERNEL | __GFP_ZERO | __GFP_NOWARN | __GFP_ACCOUNT;
 	unsigned int n_pages = (unsigned int)(len >> PAGE_SHIFT);
 	unsigned int i;
 	bool uncached = false;
+	bool found = false;
+	int err;
+
+	if (!n_pages)
+		return ERR_PTR(-EINVAL);
 
 	for (i = 0; i < ION_HEAP_COUNT; i++) {
 		if (heap_mask & BIT(i)) {
 			uncached = ion_heaps[i].uncached;
+			found = true;
 			break;
 		}
 	}
+	if (!found)
+		return ERR_PTR(-ENODEV);
 
-	buf = kzalloc(sizeof(*buf), GFP_KERNEL);
-	if (!buf)
+	err = ion_reserve_bytes(len);
+	if (err)
+		return ERR_PTR(err);
+
+	buf = kzalloc(sizeof(*buf), GFP_KERNEL | __GFP_ACCOUNT);
+	if (!buf) {
+		ion_unreserve_bytes(len);
 		return ERR_PTR(-ENOMEM);
+	}
 
 	buf->len = len;
 	buf->uncached = uncached;
@@ -450,23 +517,56 @@ static struct dma_buf *ion_alloc_buffer(size_t len, unsigned int heap_mask)
 	mutex_init(&buf->lock);
 	INIT_LIST_HEAD(&buf->attachments);
 
-	buf->pages = kvmalloc_array(n_pages, sizeof(struct page *), GFP_KERNEL);
+	buf->pages = kvmalloc_array(n_pages, sizeof(struct page *),
+				    GFP_KERNEL | __GFP_ACCOUNT);
 	if (!buf->pages) {
-		mutex_destroy(&buf->lock);
-		kfree(buf);
-		return ERR_PTR(-ENOMEM);
+		err = -ENOMEM;
+		goto err_free_buf;
 	}
 
 	for (i = 0; i < n_pages; i++) {
+		if (i && (i & 63) == 0) {
+			if (fatal_signal_pending(current)) {
+				err = -EINTR;
+				goto err_free_pages;
+			}
+			cond_resched();
+		}
 		buf->pages[i] = alloc_pages(gfp, 0);
 		if (!buf->pages[i]) {
-			while (i--)
-				__free_pages(buf->pages[i], 0);
-			kvfree(buf->pages);
-			mutex_destroy(&buf->lock);
-			kfree(buf);
-			return ERR_PTR(-ENOMEM);
+			err = -ENOMEM;
+			goto err_free_pages;
 		}
+	}
+
+	if (uncached) {
+		struct sg_table sgt = { };
+
+		/*
+		 * Clean __GFP_ZERO dirty cache lines to PoC before exposing
+		 * uncached mappings to userspace so stale DRAM data cannot leak
+		 * and delayed writebacks cannot overwrite WC writes.
+		 */
+		if (!ion_misc.this_device) {
+			err = -ENODEV;
+			goto err_free_pages;
+		}
+		err = sg_alloc_table_from_pages(&sgt, buf->pages, buf->n_pages,
+						0, buf->len,
+						GFP_KERNEL | __GFP_ACCOUNT);
+		if (err)
+			goto err_free_pages;
+
+		err = dma_map_sgtable(ion_misc.this_device, &sgt,
+				      DMA_BIDIRECTIONAL, 0);
+		if (err) {
+			sg_free_table(&sgt);
+			goto err_free_pages;
+		}
+
+		dma_unmap_sgtable(ion_misc.this_device, &sgt,
+				  DMA_BIDIRECTIONAL, 0);
+		sg_free_table(&sgt);
 	}
 
 	exp_info.exp_name = "ion-compat";
@@ -478,28 +578,38 @@ static struct dma_buf *ion_alloc_buffer(size_t len, unsigned int heap_mask)
 
 	dmabuf = dma_buf_export(&exp_info);
 	if (IS_ERR(dmabuf)) {
-		for (i = 0; i < n_pages; i++)
-			__free_pages(buf->pages[i], 0);
-		kvfree(buf->pages);
-		mutex_destroy(&buf->lock);
-		kfree(buf);
-		return dmabuf;
+		err = PTR_ERR(dmabuf);
+		goto err_free_pages;
 	}
 	return dmabuf;
+
+err_free_pages:
+	while (i--)
+		__free_pages(buf->pages[i], 0);
+	kvfree(buf->pages);
+err_free_buf:
+	mutex_destroy(&buf->lock);
+	kfree(buf);
+	ion_unreserve_bytes(len);
+	return ERR_PTR(err);
 }
 
 /*
  * Acquire an independent dma_buf reference owned by the handle, initialize
  * h->dmabuf before publishing h via idr_alloc(), and initialize h->id before
- * releasing client->lock. Return the integer id so callers never dereference
- * h outside client->lock.
+ * releasing client->lock. Return the integer id and optionally store h solely
+ * as an opaque identity token for rollback checks under client->lock.
  */
-static int ion_handle_create(struct ion_client *client, struct dma_buf *dmabuf)
+static int ion_handle_create(struct ion_client *client, struct dma_buf *dmabuf,
+			     struct ion_handle **out_h)
 {
 	struct ion_handle *h;
 	int id;
 
-	h = kzalloc(sizeof(*h), GFP_KERNEL);
+	if (out_h)
+		*out_h = NULL;
+
+	h = kzalloc(sizeof(*h), GFP_KERNEL | __GFP_ACCOUNT);
 	if (!h)
 		return -ENOMEM;
 
@@ -507,9 +617,17 @@ static int ion_handle_create(struct ion_client *client, struct dma_buf *dmabuf)
 	h->dmabuf = dmabuf;
 
 	mutex_lock(&client->lock);
-	id = idr_alloc(&client->handles, h, 1, 0, GFP_KERNEL);
-	if (id >= 0)
+	if (client->handle_count >= ION_MAX_HANDLES_PER_CLIENT) {
+		mutex_unlock(&client->lock);
+		dma_buf_put(dmabuf);
+		kfree(h);
+		return -ENOMEM;
+	}
+	id = idr_alloc(&client->handles, h, 1, 0, GFP_KERNEL | __GFP_ACCOUNT);
+	if (id >= 0) {
 		h->id = id;
+		client->handle_count++;
+	}
 	mutex_unlock(&client->lock);
 
 	if (id < 0) {
@@ -517,6 +635,8 @@ static int ion_handle_create(struct ion_client *client, struct dma_buf *dmabuf)
 		kfree(h);
 		return id;
 	}
+	if (out_h)
+		*out_h = h;
 	return id;
 }
 
@@ -551,10 +671,36 @@ static int ion_handle_destroy_by_id(struct ion_client *client, int id)
 
 	mutex_lock(&client->lock);
 	h = idr_remove(&client->handles, id);
+	if (h && client->handle_count > 0)
+		client->handle_count--;
 	mutex_unlock(&client->lock);
 
 	if (!h)
 		return -EINVAL;
+
+	dma_buf_put(h->dmabuf);
+	kfree(h);
+	return 0;
+}
+
+static int ion_handle_destroy_expected(struct ion_client *client, int id,
+				       const struct ion_handle *expected_h)
+{
+	struct ion_handle *h = NULL;
+
+	if (id <= 0 || !expected_h)
+		return -EINVAL;
+
+	mutex_lock(&client->lock);
+	if (idr_find(&client->handles, id) == expected_h) {
+		h = idr_remove(&client->handles, id);
+		if (h && client->handle_count > 0)
+			client->handle_count--;
+	}
+	mutex_unlock(&client->lock);
+
+	if (!h)
+		return -ENOENT;
 
 	dma_buf_put(h->dmabuf);
 	kfree(h);
@@ -567,7 +713,6 @@ static long ion_ioctl_alloc(unsigned long arg)
 	struct ion_allocation_data data;
 	struct dma_buf *dmabuf;
 	size_t len;
-	unsigned int mask;
 	int fd;
 
 	if (copy_from_user(&data, (void __user *)arg, sizeof(data)))
@@ -577,16 +722,7 @@ static long ion_ioctl_alloc(unsigned long arg)
 		return -EINVAL;
 	len = PAGE_ALIGN((size_t)data.len);
 
-	/*
-	 * ION v4 ABI: heap_id_mask is at +8. The old ABI had align at +8 and
-	 * the heap mask at +12, so fall back to flags when the mask has no
-	 * known heap bits set.
-	 */
-	mask = data.heap_id_mask;
-	if ((mask & ((1U << ION_HEAP_COUNT) - 1)) == 0)
-		mask = data.flags;
-
-	dmabuf = ion_alloc_buffer(len, mask);
+	dmabuf = ion_alloc_buffer(len, data.heap_id_mask);
 	if (IS_ERR(dmabuf))
 		return PTR_ERR(dmabuf);
 
@@ -663,6 +799,7 @@ static long ion_ioctl_import(struct ion_client *client, unsigned long arg)
 {
 	struct ion_fd_data data;
 	struct dma_buf *dmabuf;
+	struct ion_handle *h = NULL;
 	int id;
 
 	if (copy_from_user(&data, (void __user *)arg, sizeof(data)))
@@ -672,7 +809,7 @@ static long ion_ioctl_import(struct ion_client *client, unsigned long arg)
 	if (IS_ERR(dmabuf))
 		return PTR_ERR(dmabuf);
 
-	id = ion_handle_create(client, dmabuf);
+	id = ion_handle_create(client, dmabuf, &h);
 	/* Always drop the temporary ref from dma_buf_get(); handle holds its own. */
 	dma_buf_put(dmabuf);
 	if (id < 0)
@@ -680,7 +817,7 @@ static long ion_ioctl_import(struct ion_client *client, unsigned long arg)
 
 	data.handle = id;
 	if (copy_to_user((void __user *)arg, &data, sizeof(data))) {
-		ion_handle_destroy_by_id(client, id);
+		ion_handle_destroy_expected(client, id, h);
 		return -EFAULT;
 	}
 	return 0;
@@ -715,25 +852,30 @@ static long ion_heap_query(unsigned long arg)
 	if (copy_from_user(&q, (void __user *)arg, sizeof(q)))
 		return -EFAULT;
 
-	n = min_t(unsigned int, q.cnt, ION_HEAP_COUNT);
-	if (n && q.heaps) {
-		heaps = kcalloc(n, sizeof(*heaps), GFP_KERNEL);
-		if (!heaps)
-			return -ENOMEM;
-		for (i = 0; i < n; i++) {
-			strscpy(heaps[i].name, ion_heaps[i].name,
-				sizeof(heaps[i].name));
-			heaps[i].type = ion_heaps[i].type;
-			heaps[i].heap_id = i;
-		}
-		if (copy_to_user(u64_to_user_ptr(q.heaps), heaps,
-				 n * sizeof(*heaps))) {
+	if (!q.heaps) {
+		q.cnt = ION_HEAP_COUNT;
+	} else {
+		n = min_t(unsigned int, q.cnt, ION_HEAP_COUNT);
+		if (n) {
+			heaps = kcalloc(n, sizeof(*heaps),
+					GFP_KERNEL | __GFP_ACCOUNT);
+			if (!heaps)
+				return -ENOMEM;
+			for (i = 0; i < n; i++) {
+				strscpy(heaps[i].name, ion_heaps[i].name,
+					sizeof(heaps[i].name));
+				heaps[i].type = ion_heaps[i].type;
+				heaps[i].heap_id = i;
+			}
+			if (copy_to_user(u64_to_user_ptr(q.heaps), heaps,
+					 n * sizeof(*heaps))) {
+				kfree(heaps);
+				return -EFAULT;
+			}
 			kfree(heaps);
-			return -EFAULT;
 		}
-		kfree(heaps);
+		q.cnt = n;
 	}
-	q.cnt = ION_HEAP_COUNT;
 	if (copy_to_user((void __user *)arg, &q, sizeof(q)))
 		return -EFAULT;
 	return 0;
@@ -817,7 +959,7 @@ static struct miscdevice ion_misc = {
 	.minor	= MISC_DYNAMIC_MINOR,
 	.name	= "ion",
 	.fops	= &ion_fops,
-	.mode	= 0666,
+	.mode	= 0660,
 };
 
 static int __init ion_compat_init(void)
@@ -828,6 +970,19 @@ static int __init ion_compat_init(void)
 		pr_err("ion_compat: misc_register failed %d\n", ret);
 		return ret;
 	}
+	if (!ion_misc.this_device) {
+		pr_err("ion_compat: misc device unavailable\n");
+		misc_deregister(&ion_misc);
+		return -ENODEV;
+	}
+	ret = dma_coerce_mask_and_coherent(ion_misc.this_device,
+					   DMA_BIT_MASK(64));
+	if (ret) {
+		pr_err("ion_compat: dma_coerce_mask_and_coherent failed %d\n",
+		       ret);
+		misc_deregister(&ion_misc);
+		return ret;
+	}
 	pr_info("ion_compat: /dev/ion ready, heaps=%zu\n", ION_HEAP_COUNT);
 	return 0;
 }
@@ -835,12 +990,13 @@ static int __init ion_compat_init(void)
 static void __exit ion_compat_exit(void)
 {
 	misc_deregister(&ion_misc);
+	WARN_ON_ONCE(atomic64_read(&g_total_alloc_bytes) != 0);
 	pr_info("ion_compat: unloaded\n");
 }
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
 MODULE_IMPORT_NS("DMA_BUF");
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 16, 0)
+#else
 MODULE_IMPORT_NS(DMA_BUF);
 #endif
 
