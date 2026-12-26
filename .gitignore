@@ -21,6 +21,17 @@ dist/
 __pycache__/
 .build_tmp/
 
+# Kernel module build outputs
+*.mod
+*.mod.c
+*.order
+modules.order
+*.cmd
+.*.cmd
+*.symvers
+Module.symvers
+.tmp_versions/
+
 # Keys & local editor files
 *.key
 *.pem

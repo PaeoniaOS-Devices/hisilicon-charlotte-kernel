@@ -6,7 +6,7 @@
 
 > **Early Development & Compliance**: **Bringing HarmonyOS to more devices.** PaeoniaOS (an open-source project porting HarmonyOS & OpenHarmony to non-native hardware, not a standalone operating system) is under active development and interfaces may change. Public repositories contain source code, recipes, and documentation only (no proprietary firmware or prebuilt commercial images); see [`LEGAL.md`](https://github.com/PaeoniaOS/.github/blob/main/LEGAL.md) for full compliance and non-affiliation terms.
 
-> **Repository Status**: The initial repository layout is online; Stage 1 kernel patches and DeviceTree/ACPI sources for Huawei Qingyun L420x are currently being organized and uploaded.
+> **Repository Status**: Stage 1 runs the stock UOS `5.10.97-arm64-desktop-full` vendor kernel unmodified, so the patch series is intentionally empty. The repository currently documents the upstream and vendor baselines, records the required config fragment, and provides an optional ION compatibility module. No native OpenHarmony desktop is claimed yet.
 
 ---
 
