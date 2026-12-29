@@ -1,2 +1,6 @@
-# Default code owners for HiSilicon Charlotte (Kirin 9000S / 9000C / T90) repositories
-* @PaeoniaOS-Devices/team-hisilicon-charlotte
+# Default code owner (team-hisilicon-charlotte keeps maintain permissions; single-user routing avoids email spam)
+* @Hi-Jiajun
+/dts/huawei/bky-w20n/ @Hi-Jiajun
+/overlays/bky-w20n* @Hi-Jiajun
+/dts/huawei/qingyun-l420x/ @echx9
+/overlays/qingyun-l420x* @echx9
