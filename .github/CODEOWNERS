@@ -1,6 +1,4 @@
 # Default code owner (team-hisilicon-charlotte keeps maintain permissions; single-user routing avoids email spam)
 * @Hi-Jiajun
-/dts/huawei/bky-w20n/ @Hi-Jiajun
-/overlays/bky-w20n* @Hi-Jiajun
 /dts/huawei/qingyun-l420x/ @echx9
 /overlays/qingyun-l420x* @echx9
