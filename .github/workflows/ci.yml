@@ -1,3 +1,6 @@
+# CI Scope — Verifies: reusable hygiene and DCO gate, Python/shell/GitHub YAML syntax, defconfig fragment validation, modules/ion license/structure checks, and host-header -Werror build/clean of ion_compat.ko.
+# CI Scope — Does NOT verify: full ARM64 kernel builds, stock UOS 5.10.97-arm64-desktop-full target ABI compatibility, DeviceTree/ACPI compilation, or on-device Huawei Qingyun L420x boot behavior.
+
 name: Hygiene, DCO & Syntax Gate
 
 on:
